@@ -1,0 +1,76 @@
+# RPC Batch Check
+
+Four Ethereum RPC requests go out. Four replies come back. Did every method get its reply?
+
+Give this offline CLI the request and response bodies from one exchange. It reports missing, duplicate and unexpected IDs, identifies the affected method when available, and accepts reordered replies. Its JSON output omits call parameters, result payloads and error messages.
+
+## Try it
+
+Clone and run with Python 3.9+ and its standard library.
+
+```sh
+git clone https://github.com/shelbygrayman/rpc-batch-check.git
+cd rpc-batch-check
+```
+
+```sh
+python3 rpc_batch_check.py examples/requests.json examples/reordered.json
+python3 rpc_batch_check.py examples/requests.json examples/partial.json
+```
+
+The first command exits 0. The second exits 1 and identifies the second reply for ID 2 (`eth_blockNumber`) and the missing reply for ID 3 (`eth_gasPrice`). Use the same two arguments with your own saved request and response files.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Batch matches. Well-formed RPC errors appear under `rpc_errors`. |
+| 1 | The exchange has a finding, or `--fail-on-rpc-error` was set and the provider returned a well-formed error. |
+| 2 | CLI usage, file access, JSON parsing, or request validation failed. See stderr. |
+
+The report's `ok` describes ID matching and response shape. Use the exit status to include your chosen RPC error policy in CI. Response indexes start at zero.
+
+## Use in GitHub Actions
+
+Check in a small request/reply fixture from your wallet or indexer integration. Add these steps to an Ubuntu job. The runner needs Python 3.9+ and Bash.
+
+```yaml
+steps:
+  - uses: actions/checkout@v4
+  - uses: shelbygrayman/rpc-batch-check@main
+    with:
+      requests: fixtures/requests.json
+      responses: fixtures/responses.json
+      fail-on-rpc-error: 'true'
+```
+
+Use a commit SHA to pin the checker version. Omit the last input if a provider error is an expected outcome. CI logs include IDs, method names and error codes. If you have a batch shape the examples miss, open an issue with a small synthetic fixture and your expected outcome.
+
+## Capture format
+
+Use one nonempty request array and its corresponding response file. Use a zero-byte response file to represent an empty HTTP body. A notification omits the ID and expects no reply. A call with an explicit null ID expects a reply. A response with a null result can be valid.
+
+Requests must have unique IDs. This tool supports string IDs, null and integer literals, including integers above the JavaScript safe-integer range. Fractional and exponent-form ID literals are outside its capture profile. The parser rejects duplicate JSON keys. Checks cover message structure and correlation. They cannot establish whether a node returned the right chain data for a particular ID.
+
+## Benchmark
+
+The correctness benchmark enumerates every four-reply sequence drawn from four request IDs with replacement. The independent reference set contains all permutations of those four distinct IDs. Both comparison baselines are implemented in benchmark.py.
+
+| Checker | Valid sequences accepted (24) | Broken sequences rejected (232) |
+| --- | ---: | ---: |
+| Count replies | 24 | 0 |
+| Require the same order | 1 | 232 |
+| RPC Batch Check | 24 | 232 |
+
+Timing uses synthetic reversed batches with small Ethereum block-number results. Each size has one warm-up and 21 timed runs in fresh processes. The median includes Python startup, file reads, JSON parsing, validation and report generation. See benchmark-results.json for the measured run and environment.
+
+```sh
+python3 -m unittest -v
+python3 benchmark.py
+```
+
+## Design references
+
+JSON-RPC allows responses in any order. Alchemy documents the same behavior for Ethereum batches. Ethers also looks up replies by ID and reports missing replies. The comparison above measures two simple baseline checks and this CLI on saved data. Provider latency and SDK throughput are outside the benchmark.
+
+- [JSON-RPC 2.0 batch specification](https://www.jsonrpc.org/specification#batch)
+- [Alchemy batch request guide](https://www.alchemy.com/docs/reference/batch-requests)
+- [Ethers JSON-RPC provider](https://github.com/ethers-io/ethers.js/blob/main/src.ts/providers/provider-jsonrpc.ts)
