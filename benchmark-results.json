@@ -1,0 +1,36 @@
+{
+  "python": "3.12.16",
+  "os": "Linux",
+  "arch": "x86_64",
+  "comparison": {
+    "count_only": {
+      "valid_accepted": 24,
+      "invalid_rejected": 0
+    },
+    "same_position": {
+      "valid_accepted": 1,
+      "invalid_rejected": 232
+    },
+    "rpc_batch_check": {
+      "valid_accepted": 24,
+      "invalid_rejected": 232
+    }
+  },
+  "cli_timings": [
+    {
+      "calls": 100,
+      "samples": 21,
+      "median_ms": 27.05
+    },
+    {
+      "calls": 1000,
+      "samples": 21,
+      "median_ms": 29.84
+    },
+    {
+      "calls": 10000,
+      "samples": 21,
+      "median_ms": 50.77
+    }
+  ]
+}
