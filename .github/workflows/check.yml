@@ -1,0 +1,28 @@
+name: Check and benchmark
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test CLI
+        run: python3 -m unittest -v
+      - name: Verify reordered batch through the action
+        uses: ./
+        with:
+          requests: examples/requests.json
+          responses: examples/reordered.json
+      - name: Verify duplicate and missing IDs fail the action
+        id: partial
+        continue-on-error: true
+        uses: ./
+        with:
+          requests: examples/requests.json
+          responses: examples/partial.json
+      - name: Require the expected negative result
+        if: steps.partial.outcome != 'failure'
+        run: exit 1
+      - name: Benchmark all four-ID sequences and CLI timings
+        run: python3 benchmark.py
