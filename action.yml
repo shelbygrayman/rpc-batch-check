@@ -1,0 +1,30 @@
+name: RPC Batch Check
+description: Match Ethereum JSON-RPC calls to their replies in a saved batch.
+inputs:
+  requests:
+    description: Path to a JSON request array in the checked-out workspace.
+    required: true
+  responses:
+    description: Path to the corresponding response body.
+    required: true
+  fail-on-rpc-error:
+    description: Also fail for a well-formed RPC error reply (true or false).
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Check request and reply IDs
+      shell: bash
+      env:
+        CHECK_SCRIPT: ${{ github.action_path }}/rpc_batch_check.py
+        REQUEST_FILE: ${{ inputs.requests }}
+        RESPONSE_FILE: ${{ inputs.responses }}
+        STRICT_ERRORS: ${{ inputs.fail-on-rpc-error }}
+      run: |
+        flags=()
+        case "$STRICT_ERRORS" in
+          true) flags+=(--fail-on-rpc-error) ;;
+          false) ;;
+          *) echo "fail-on-rpc-error must be true or false" >&2; exit 2 ;;
+        esac
+        python3 "$CHECK_SCRIPT" "${flags[@]}" -- "$REQUEST_FILE" "$RESPONSE_FILE"
