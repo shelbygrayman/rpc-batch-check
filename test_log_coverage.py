@@ -9,7 +9,7 @@ import time
 import unittest
 from pathlib import Path
 
-from log_coverage import coverage, summarize
+from log_coverage import compare, coverage, summarize
 from rpc_batch_check import NO_BODY
 
 
@@ -72,6 +72,91 @@ class CoverageTests(unittest.TestCase):
             self.assertEqual(result["repeat_block_reads"], sum(max(0, c - 1) for c in counts))
 
 
+def batch(spans, **fields):
+    calls = [call(i, lo, hi, **fields) for i, (lo, hi) in enumerate(spans)]
+    replies = [reply(i, result=[]) for i in reversed(range(len(calls)))]
+    return calls, replies
+
+
+class ComparisonTests(unittest.TestCase):
+    def test_account_for_attempts_and_coverage(self):
+        whole = batch([(0, 3)])
+        split = batch([(0, 1), (2, 3)])
+        failure = call(0, 0, 3), reply(0, error={"code": -32005, "message": "limit"})
+        timeout = call(0, 0, 3), NO_BODY
+        before = [failure, timeout, split]
+        result = compare(before, [whole], 0, 3)
+        self.assertEqual((result["verdict"], result["call_delta"]), ("fewer_calls", -3))
+        self.assertEqual(compare([whole], before, 0, 3)["verdict"], "more_calls")
+        self.assertEqual(compare([whole], [whole], 0, 3)["verdict"], "same_calls")
+
+    def test_fewer_calls_with_a_hole_in_either_run(self):
+        full = batch([(0, 2), (3, 3)])
+        hole = batch([(0, 2)])
+        for left, right in ((full, hole), (hole, full), (hole, hole)):
+            self.assertEqual(compare([left], [right], 0, 3)["verdict"], "incomplete_coverage")
+
+    def test_unrelated_work_cannot_make_a_comparison_pass(self):
+        full = batch([(0, 3)])
+        for candidate in (batch([(0, 4)]), batch([(0, 3)], topics=["0x" + "12" * 32]),
+                          ({"jsonrpc": "2.0", "id": 7, "method": "eth_chainId"}, reply(7, result="0x1"))):
+            with self.subTest(candidate=candidate), self.assertRaises(ValueError):
+                compare([full], [candidate], 0, 3)
+
+    def test_cli_exit_codes_and_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def save(name, spans, **fields):
+                paths = [Path(tmp) / (name + suffix) for suffix in ("-req.json", "-res.json")]
+                for path, body in zip(paths, batch(spans, **fields)):
+                    path.write_text(json.dumps(body), encoding="utf-8")
+                return paths
+
+            baseline = save("before", [(0, 1), (2, 3)])
+            for spans, fields, code, verdict in [
+                ([(0, 3)], {}, 0, "fewer_calls"),
+                ([(0, 1), (2, 3)], {}, 0, "same_calls"),
+                ([(0, 0), (1, 1), (2, 3)], {}, 1, "more_calls"),
+                ([(0, 2)], {}, 1, "incomplete_coverage"),
+                ([(0, 3)], {"address": "0x" + "ab" * 20}, 2, None),
+            ]:
+                with self.subTest(verdict=verdict):
+                    candidate = save("after", spans, **fields)
+                    command = [sys.executable, str(Path(__file__).with_name("log_coverage.py")),
+                               "0x0", "0x3", "--baseline-exchange", *baseline, "--exchange", *candidate]
+                    run = subprocess.run(command, capture_output=True, text=True)
+                    self.assertEqual(run.returncode, code, run.stderr)
+                    if verdict:
+                        self.assertEqual(json.loads(run.stdout)["verdict"], verdict)
+                    else:
+                        self.assertIn("same address and topic", run.stderr)
+
+
+def compare_benchmark():
+    """Replay 10,000 one-block reads and 2,500 four-block reads on the same window."""
+    with tempfile.TemporaryDirectory() as tmp:
+        command = [sys.executable, str(Path(__file__).with_name("log_coverage.py")), "0x0", hex(9999)]
+        for option, width in (("--baseline-exchange", 1), ("--exchange", 4)):
+            command.append(option)
+            spans = [(lo, lo + width - 1) for lo in range(0, 10000, width)]
+            for suffix, body in zip(("requests", "replies"), batch(spans)):
+                path = Path(tmp) / f"{width}-{suffix}.json"
+                path.write_text(json.dumps(body), encoding="utf-8")
+                command.append(str(path))
+        samples = []
+        for trial in range(12):
+            start = time.perf_counter()
+            run = subprocess.run(command, capture_output=True, text=True, check=True)
+            elapsed = (time.perf_counter() - start) * 1000
+            result = json.loads(run.stdout)
+            if result["verdict"] != "fewer_calls" or result["call_delta"] != -7500:
+                raise RuntimeError("incorrect comparison result")
+            if trial:
+                samples.append(round(elapsed, 2))
+        print(json.dumps({"baseline_calls": 10000, "candidate_calls": 2500, "blocks": 10000,
+                          "verdict": result["verdict"], "python": sys.version.split()[0],
+                          "samples_ms": samples, "median_ms": statistics.median(samples)}, indent=2))
+
+
 def benchmark():
     """Time the CLI on a deterministic shuffled batch with one missing block."""
     ids = list(range(10000))
@@ -102,5 +187,7 @@ def benchmark():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--benchmark"]:
         benchmark()
+    elif sys.argv[1:] == ["--compare-benchmark"]:
+        compare_benchmark()
     else:
         unittest.main()
