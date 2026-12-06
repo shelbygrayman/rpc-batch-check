@@ -42,6 +42,33 @@ The report shows 3 covered blocks and one gap, `[["0x13", "0x13"]]`. Exit 0 mean
 
 Use captures from one chain and one address/topic filter with explicit hex block bounds. Chain identity comes from your capture source. The report measures which ranges received an array reply. Verifying log contents, provider completeness and chain reorganizations requires independent chain evidence.
 
+### Compare two indexer versions
+
+Save both versions' requests and replies for the same chain, address/topic filter and inclusive block window. Supply the old version as the baseline and the new version as the candidate. Repeat either flag for retries or additional batches.
+
+```sh
+python3 log_coverage.py 0x10 0x13 \
+  --baseline-exchange before-requests.json before-replies.json \
+  --exchange after-requests.json after-replies.json
+```
+
+The comparison counts every response-requesting `eth_getLogs` call, including errors and missing replies. `call_delta` is candidate attempts minus baseline attempts. An empty successful array counts toward block coverage. Source the chain identity from your capture setup.
+
+| Exit | Verdict | Meaning |
+| --- | --- | --- |
+| 0 | `fewer_calls` or `same_calls` | Both runs covered the window and the candidate used at most as many calls. |
+| 1 | `more_calls` | Both covered the window and the candidate made extra calls. |
+| 1 | `incomplete_coverage` | At least one run has a gap. Its report lists the exact block ranges. |
+| 2 | Input error | Check the files, filters and bounds. Comparison mode requires both workloads to stay inside the window. |
+
+Try a full comparison without RPC credentials or saved files:
+
+```sh
+python3 test_log_coverage.py --compare-benchmark
+```
+
+The synthetic baseline reads 10,000 blocks individually. The candidate reads the same blocks four at a time. The checker verifies both cover the window, then reports 7,500 fewer calls. One local Linux run with Python 3.12.16 measured a 133 ms median across eleven fresh CLI processes after one warm-up.
+
 ### Reproduce the coverage benchmark
 
 ```sh
@@ -57,7 +84,7 @@ Check in a small request/reply fixture from your wallet or indexer integration. 
 
 ```yaml
 steps:
-  - uses: actions/checkout@v4
+  - uses: actions/checkout@v6
   - uses: shelbygrayman/rpc-batch-check@main
     with:
       requests: fixtures/requests.json
