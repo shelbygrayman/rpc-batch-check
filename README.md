@@ -69,6 +69,26 @@ python3 test_log_coverage.py --compare-benchmark
 
 The synthetic baseline reads 10,000 blocks individually. The candidate reads the same blocks four at a time. The checker verifies both cover the window, then reports 7,500 fewer calls. One local Linux run with Python 3.12.16 measured a 133 ms median across eleven fresh CLI processes after one warm-up.
 
+### Replay a skipped block with ethers.js
+
+Two indexers can return the same events while one silently skips a block. This example uses the ethers 6.17.0 `getLogs` API and an in-memory Ethereum JSON-RPC transport. From the repository root, run:
+
+```sh
+deps=$(mktemp -d)
+npm install --prefix "$deps" --ignore-scripts --no-audit --no-fund ethers@6.17.0
+NODE_PATH="$deps/node_modules" node examples/ethers-backfill.cjs --save backfill-captures
+```
+
+Use a fresh directory for `--save`, or omit the flag for a temporary replay. The directory contains request and response JSON files that you can inspect or pass to the CLI.
+
+| Run over blocks 100–107 | RPC log calls | Events returned | Blocks covered |
+| --- | ---: | ---: | ---: |
+| One block per call | 8 | 2 | 8 |
+| Two four-block ranges | 2 | 2 | 8 |
+| Two ranges skipping block 104 | 2 | 2 | 7 |
+
+The fixture places events at blocks 101 and 106. Ethers returns identical events for all three runs. The CLI accepts the complete two-call run and identifies block 104 in the broken run. GitHub Actions runs both cases on every push and pull request.
+
 ### Reproduce the coverage benchmark
 
 ```sh
