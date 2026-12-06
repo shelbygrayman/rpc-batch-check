@@ -6,7 +6,7 @@ jobs:
   replay:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Install the reference client in a temporary directory
         run: npm install --prefix "$RUNNER_TEMP/ethers-replay" --ignore-scripts --no-audit --no-fund ethers@6.17.0
       - name: Replay a batch from ethers through the checker
