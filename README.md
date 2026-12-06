@@ -28,6 +28,29 @@ The first command exits 0. The second exits 1 and identifies the second reply fo
 
 The report's `ok` describes ID matching and response shape. Use the exit status to include your chosen RPC error policy in CI. Response indexes start at zero.
 
+## Check an indexer's backfill
+
+Did a retry leave a block uncovered? `log_coverage.py` reads saved JSON-RPC exchanges and prints the gaps in an inclusive block window. Try it with a four-block window and a successful request for only the first three:
+
+```sh
+echo '{"jsonrpc":"2.0","id":1,"method":"eth_getLogs","params":[{"fromBlock":"0x10","toBlock":"0x12"}]}' > /tmp/log-request.json
+echo '{"jsonrpc":"2.0","id":1,"result":[]}' > /tmp/log-reply.json
+python3 log_coverage.py 0x10 0x13 --exchange /tmp/log-request.json /tmp/log-reply.json
+```
+
+The report shows 3 covered blocks and one gap, `[["0x13", "0x13"]]`. Exit 0 means full request coverage, 1 means gaps, and 2 means invalid input. Repeat `--exchange REQUESTS RESPONSES` for each retry or batch. IDs may be reused between exchanges. An empty response body or RPC error earns no coverage. A successful empty log array counts. Overlapping successful reads appear in `repeat_block_reads`.
+
+Use captures from one chain and one address/topic filter with explicit hex block bounds. Chain identity comes from your capture source. The report measures which ranges received an array reply. Verifying log contents, provider completeness and chain reorganizations requires independent chain evidence.
+
+### Reproduce the coverage benchmark
+
+```sh
+python3 -m unittest -v test_log_coverage
+python3 test_log_coverage.py --benchmark
+```
+
+The correctness test compares all 1,024 subsets of the ten possible inclusive intervals over four blocks against a block-by-block oracle. All matched. On Linux with Python 3.12.16, the end-to-end CLI median was 108.53 ms for 10,000 shuffled replies and one uncovered block (one warm-up, eleven fresh-process runs). The timing includes startup, file reads, JSON parsing and reporting. All input is synthetic.
+
 ## Use in GitHub Actions
 
 Check in a small request/reply fixture from your wallet or indexer integration. Add these steps to an Ubuntu job. The runner needs Python 3.9+ and Bash.
