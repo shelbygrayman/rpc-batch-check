@@ -11,3 +11,5 @@ jobs:
         run: npm install --prefix "$RUNNER_TEMP/ethers-replay" --ignore-scripts --no-audit --no-fund ethers@6.17.0
       - name: Replay a batch from ethers through the checker
         run: NODE_PATH="$RUNNER_TEMP/ethers-replay/node_modules" node examples/ethers-replay.cjs
+      - name: Compare complete and skipped backfills from ethers getLogs
+        run: NODE_PATH="$RUNNER_TEMP/ethers-replay/node_modules" node examples/ethers-backfill.cjs
