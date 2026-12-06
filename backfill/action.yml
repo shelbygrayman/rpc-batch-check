@@ -1,0 +1,82 @@
+name: Compare Ethereum backfills
+description: Check two sets of eth_getLogs captures for block gaps and extra RPC calls
+inputs:
+  first-block:
+    description: First expected block, inclusive, as a hex quantity
+    required: true
+  last-block:
+    description: Last expected block, inclusive, as a hex quantity
+    required: true
+  baseline:
+    description: JSON array of [request file, response file] pairs relative to the caller's workspace
+    required: true
+  candidate:
+    description: JSON array of [request file, response file] pairs relative to the caller's workspace
+    required: true
+outputs:
+  verdict:
+    description: fewer_calls, same_calls, more_calls or incomplete_coverage
+    value: ${{ steps.compare.outputs.verdict }}
+  call-delta:
+    description: Candidate attempts minus baseline attempts
+    value: ${{ steps.compare.outputs.call-delta }}
+  candidate-gaps:
+    description: JSON array of uncovered inclusive block ranges in the candidate
+    value: ${{ steps.compare.outputs.candidate-gaps }}
+runs:
+  using: composite
+  steps:
+    - name: Compare saved exchanges
+      id: compare
+      shell: python
+      env:
+        BACKFILL_ACTION_PATH: ${{ github.action_path }}
+        BACKFILL_FIRST: ${{ inputs.first-block }}
+        BACKFILL_LAST: ${{ inputs.last-block }}
+        BACKFILL_BASELINE: ${{ inputs.baseline }}
+        BACKFILL_CANDIDATE: ${{ inputs.candidate }}
+      run: |
+        import json
+        import os
+        import sys
+        from pathlib import Path
+
+        sys.path.insert(0, str(Path(os.environ["BACKFILL_ACTION_PATH"]).resolve().parent))
+        from log_coverage import block, compare, read_exchanges
+
+        workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+
+        def pairs(label):
+            try:
+                values = json.loads(os.environ["BACKFILL_" + label])
+            except ValueError:
+                raise ValueError(f"{label} must be valid JSON") from None
+            if not isinstance(values, list) or not values:
+                raise ValueError(f"{label} must be a nonempty array of file pairs")
+            result = []
+            for i, pair in enumerate(values):
+                if not isinstance(pair, list) or len(pair) != 2:
+                    raise ValueError(f"{label} pair {i + 1} needs a request file and a response file")
+                paths = []
+                for name in pair:
+                    if not isinstance(name, str) or not name or Path(name).is_absolute():
+                        raise ValueError(f"{label} pair {i + 1} needs relative filenames")
+                    target = (workspace / name).resolve()
+                    if workspace not in target.parents or not target.is_file():
+                        raise ValueError(f"{label} pair {i + 1} needs files inside the workspace")
+                    paths.append(target)
+                result.append(paths)
+            return read_exchanges(result)
+
+        try:
+            report = compare(pairs("BASELINE"), pairs("CANDIDATE"),
+                             block(os.environ["BACKFILL_FIRST"]), block(os.environ["BACKFILL_LAST"]))
+        except (OSError, ValueError, RuntimeError) as err:
+            print(f"Invalid backfill input: {str(err)!a}", file=sys.stderr)
+            sys.exit(2)
+        print(json.dumps(report, indent=2))
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+            print("verdict=" + report["verdict"], file=out)
+            print("call-delta=" + str(report["call_delta"]), file=out)
+            print("candidate-gaps=" + json.dumps(report["candidate"]["gaps"], separators=(",", ":")), file=out)
+        sys.exit(int(report["verdict"] in {"more_calls", "incomplete_coverage"}))
