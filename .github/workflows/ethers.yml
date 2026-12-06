@@ -12,4 +12,35 @@ jobs:
       - name: Replay a batch from ethers through the checker
         run: NODE_PATH="$RUNNER_TEMP/ethers-replay/node_modules" node examples/ethers-replay.cjs
       - name: Compare complete and skipped backfills from ethers getLogs
-        run: NODE_PATH="$RUNNER_TEMP/ethers-replay/node_modules" node examples/ethers-backfill.cjs
+        run: NODE_PATH="$RUNNER_TEMP/ethers-replay/node_modules" node examples/ethers-backfill.cjs --save captures
+      - name: Run the public action as a consumer
+        id: published
+        uses: shelbygrayman/rpc-batch-check/backfill@00c1ef099b5c9150e15207627923cdf5fa6aed57
+        with:
+          first-block: '0x64'
+          last-block: '0x6b'
+          baseline: '[["captures/baseline-1-requests.json","captures/baseline-1-responses.json"]]'
+          candidate: '[["captures/candidate-1-requests.json","captures/candidate-1-responses.json"]]'
+      - name: Require the published action to find six fewer calls
+        env:
+          VERDICT: ${{ steps.published.outputs.verdict }}
+          DELTA: ${{ steps.published.outputs.call-delta }}
+        run: test "$VERDICT" = fewer_calls && test "$DELTA" = -6
+      - name: Reject a candidate that skipped block 104
+        id: skipped
+        continue-on-error: true
+        uses: ./backfill
+        with:
+          first-block: '0x64'
+          last-block: '0x6b'
+          baseline: '[["captures/baseline-1-requests.json","captures/baseline-1-responses.json"]]'
+          candidate: '[["captures/skipped-1-requests.json","captures/skipped-1-responses.json"]]'
+      - name: Require the exact regression outcome and gap
+        env:
+          OUTCOME: ${{ steps.skipped.outcome }}
+          VERDICT: ${{ steps.skipped.outputs.verdict }}
+          GAPS: ${{ steps.skipped.outputs.candidate-gaps }}
+        run: |
+          test "$OUTCOME" = failure
+          test "$VERDICT" = incomplete_coverage
+          test "$GAPS" = '[["0x68","0x68"]]'
