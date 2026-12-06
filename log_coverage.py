@@ -57,7 +57,7 @@ def summarize(ranges, first, last):
             "repeat_block_reads": scanned - covered, "gaps": gaps}
 
 
-def coverage(exchanges, first, last):
+def scan(exchanges, first, last, *, exact_window=False):
     if first > last:
         raise ValueError("expected first block <= last block")
     ranges = []
@@ -85,6 +85,8 @@ def coverage(exchanges, first, last):
             lo, hi = block(query.get("fromBlock")), block(query.get("toBlock"))
             if lo > hi:
                 raise ValueError("eth_getLogs has a reversed block range")
+            if exact_window and (lo < first or hi > last):
+                raise ValueError("comparison captures must stay within the expected window")
             key = filter_key(query)
             if filter_seen is not None and key != filter_seen:
                 raise ValueError("mixed log filters: supply captures for one stream")
@@ -100,8 +102,41 @@ def coverage(exchanges, first, last):
                     raise ValueError("eth_getLogs result must be an array of objects")
                 ranges.append((lo, hi))
                 success += 1
-    return {"from": hex(first), "to": hex(last), "successful_calls": success,
-            "error_calls": errors, "missing_replies": missing, **summarize(ranges, first, last)}
+    report = {"from": hex(first), "to": hex(last), "successful_calls": success,
+              "error_calls": errors, "missing_replies": missing, **summarize(ranges, first, last)}
+    return report, filter_seen
+
+
+def coverage(exchanges, first, last):
+    report, _ = scan(exchanges, first, last)
+    return report
+
+
+def compare(baseline, candidate, first, last):
+    before, old_filter = scan(baseline, first, last, exact_window=True)
+    after, new_filter = scan(candidate, first, last, exact_window=True)
+    if old_filter is None or new_filter is None:
+        raise ValueError("each capture must contain an eth_getLogs call with an ID")
+    if old_filter != new_filter:
+        raise ValueError("baseline and candidate must use the same address and topic filter")
+    for report in (before, after):
+        report["attempted_calls"] = (report["successful_calls"] + report["error_calls"]
+                                     + report["missing_replies"])
+    delta = after["attempted_calls"] - before["attempted_calls"]
+    if not (before["complete"] and after["complete"]):
+        verdict = "incomplete_coverage"
+    elif delta > 0:
+        verdict = "more_calls"
+    elif delta < 0:
+        verdict = "fewer_calls"
+    else:
+        verdict = "same_calls"
+    return {"verdict": verdict, "call_delta": delta, "baseline": before, "candidate": after}
+
+
+def read_exchanges(pairs):
+    for req, res in pairs:
+        yield read_json(req), read_json(res, allow_no_body=True)
 
 
 def main():
@@ -110,15 +145,23 @@ def main():
     parser.add_argument("last", help="last expected block (hex, inclusive)")
     parser.add_argument("--exchange", metavar=("REQUESTS", "RESPONSES"), nargs=2,
                         action="append", required=True, help="repeat for each saved HTTP exchange")
+    parser.add_argument("--baseline-exchange", metavar=("REQUESTS", "RESPONSES"), nargs=2,
+                        action="append", help="compare candidate exchanges with this baseline; repeat as needed")
     args = parser.parse_args()
     try:
-        exchanges = ((read_json(req), read_json(res, allow_no_body=True)) for req, res in args.exchange)
-        result = coverage(exchanges, block(args.first), block(args.last))
+        first, last = block(args.first), block(args.last)
+        exchanges = read_exchanges(args.exchange)
+        if args.baseline_exchange:
+            result = compare(read_exchanges(args.baseline_exchange), exchanges, first, last)
+            passed = result["verdict"] in {"same_calls", "fewer_calls"}
+        else:
+            result = coverage(exchanges, first, last)
+            passed = result["complete"]
     except (ValueError, OSError) as err:
         print(f"Input error: {err}", file=sys.stderr)
         return 2
     print(json.dumps(result, indent=2))
-    return int(not result["complete"])
+    return int(not passed)
 
 
 if __name__ == "__main__":
