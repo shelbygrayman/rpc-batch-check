@@ -114,6 +114,33 @@ steps:
 
 Use a commit SHA to pin the checker version. Omit the last input if a provider error is an expected outcome. CI logs include IDs, method names and error codes. If you have a batch shape the examples miss, open an issue with a small synthetic fixture and your expected outcome.
 
+### Check backfill changes on pull requests
+
+Supply captured requests and replies from the baseline and candidate indexers. This workflow reads files from the checked-out project. The [ethers replay](#replay-a-skipped-block-with-ethersjs) produces the example files when run with `--save captures`. Check in synthetic fixtures or generate the captures in an earlier job step.
+
+```yaml
+name: Check indexer backfill
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: shelbygrayman/rpc-batch-check/backfill@00c1ef099b5c9150e15207627923cdf5fa6aed57
+        id: compare
+        with:
+          first-block: '0x64'
+          last-block: '0x6b'
+          baseline: '[["captures/baseline-1-requests.json","captures/baseline-1-responses.json"]]'
+          candidate: '[["captures/candidate-1-requests.json","captures/candidate-1-responses.json"]]'
+```
+
+Each input lists one or more request/response file pairs. Include all exchanges for each run, including retries. Paths are relative to the workflow workspace. The action uses Python 3.9+ and the standard library. Both runs must come from the same chain.
+
+The step succeeds for `same_calls` or `fewer_calls` with full coverage. Extra calls, uncovered blocks or invalid input fail the step. For a valid comparison, subsequent steps can read `verdict`, `call-delta` and `candidate-gaps` from `steps.compare.outputs`. Use `if: always()` on a follow-up step that needs the outputs after a regression.
+
 ## Capture format
 
 Use one nonempty request array and its corresponding response file. Use a zero-byte response file to represent an empty HTTP body. A notification omits the ID and expects no reply. A call with an explicit null ID expects a reply. A response with a null result can be valid.
